@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.ServiceProcess;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -601,7 +602,7 @@ namespace ZapretControlCenter
 
             _versionText.Text = _ctx.Version;
             _footerZapret.Text = "zapret " + _ctx.Version;
-            _footerVersion.Text = "ZAPRET Control 1.0";
+            _footerVersion.Text = "ZAPRET Control 1.0.1";
 
             _suppress = true;
             _chkAutoUpdate.IsChecked = _ctx.ReadAutoUpdate();
@@ -1181,18 +1182,35 @@ namespace ZapretControlCenter
                 return;
 
             bool running = info.State == ServiceState.Running;
+            if (running)
+            {
+                RunBusy(
+                    "Останавливаю службу…",
+                    delegate
+                    {
+                        NativeService.Stop(ZapretContext.ServiceName);
+                    },
+                    delegate
+                    {
+                        Log("Служба zapret остановлена.", LogLevel.Success);
+                    });
+                return;
+            }
+
             RunBusy(
-                running ? "Останавливаю службу…" : "Запускаю службу…",
+                "Запускаю службу…",
                 delegate
                 {
-                    if (running)
-                        NativeService.Stop(ZapretContext.ServiceName);
-                    else
-                        NativeService.Start(ZapretContext.ServiceName);
+                    NativeService.Start(ZapretContext.ServiceName);
                 },
                 delegate
                 {
-                    Log(running ? "Служба zapret остановлена." : "Служба zapret запущена.", LogLevel.Success);
+                    Log("Служба zapret запущена.", LogLevel.Success);
+                    VerifyBypassStarted();
+                },
+                delegate(Exception error)
+                {
+                    LogStartCauses("Почему служба zapret не запустилась");
                 });
         }
 
@@ -1240,6 +1258,7 @@ namespace ZapretControlCenter
                     _strategyCombo.SelectedItem = item;
                     if (!fromPending)
                         _pendingBar.Visibility = Visibility.Collapsed;
+                    VerifyBypassStarted();
                 });
         }
 
@@ -1271,7 +1290,7 @@ namespace ZapretControlCenter
                 });
         }
 
-        private void RunBusy(string status, Action work, Action after)
+        private void RunBusy(string status, Action work, Action after, Action<Exception> onError = null)
         {
             if (_busy)
                 return;
@@ -1299,6 +1318,16 @@ namespace ZapretControlCenter
                     if (error != null)
                     {
                         Log("Ошибка: " + error.Message, LogLevel.Error);
+                        if (onError != null)
+                        {
+                            try
+                            {
+                                onError(error);
+                            }
+                            catch
+                            {
+                            }
+                        }
                         ShowError("Операция не выполнена", error.Message);
                     }
                     else
@@ -1634,6 +1663,54 @@ namespace ZapretControlCenter
                         + (result == null ? "" : "\nРезервная копия: " + result.BackupPath),
                         DialogKind.Success);
                 });
+        }
+
+        private void VerifyBypassStarted()
+        {
+            if (_ctx == null)
+                return;
+
+            Task.Run(delegate
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    Thread.Sleep(250);
+                    if (_ctx.IsBypassRunning())
+                        return;
+                }
+
+                Log("Обход не работает: процесс winws2.exe не найден.", LogLevel.Warning);
+                LogStartCauses("Почему обход не запустился");
+            });
+        }
+
+        private void LogStartCauses(string title)
+        {
+            if (_ctx == null)
+                return;
+
+            Task.Run(delegate
+            {
+                List<DiagnosticResult> causes;
+                try
+                {
+                    causes = DiagnosticsService.RunStartFailure(_ctx);
+                }
+                catch (Exception ex)
+                {
+                    Log("Не удалось определить причины: " + ex.Message, LogLevel.Warning);
+                    return;
+                }
+
+                Log(title + " — вероятные причины:", LogLevel.Warning);
+                foreach (DiagnosticResult cause in causes)
+                {
+                    LogLevel level = cause.Severity == DiagnosticSeverity.Error
+                        ? LogLevel.Error
+                        : cause.Severity == DiagnosticSeverity.Warning ? LogLevel.Warning : LogLevel.Info;
+                    Log("• " + cause.Title + ": " + cause.Detail, level);
+                }
+            });
         }
 
         private async void ShowDiagnostics()
