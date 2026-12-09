@@ -1,6 +1,6 @@
 # ZAPRET Control
 
-Графическая оболочка для [zapret](https://github.com/bol-van/zapret) на Windows — удобное управление обходом блокировок Discord, YouTube и других сайтов.
+Графическая оболочка для [zapret от Flowseal](https://github.com/Flowseal/zapret-discord-youtube) на Windows — удобное управление обходом блокировок Discord, YouTube и других сайтов.
 
 ![ZAPRET Control](docs/logo.png)
 
