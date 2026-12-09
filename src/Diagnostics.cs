@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -56,6 +56,139 @@ namespace ZapretControlCenter
             CheckSecureDns(results);
             CheckHosts(results, context);
             CheckDiscordCache(results);
+            return results;
+        }
+
+        public static List<DiagnosticResult> RunStartFailure(ZapretContext context)
+        {
+            var results = new List<DiagnosticResult>();
+            if (context == null)
+            {
+                results.Add(new DiagnosticResult("Настройки", "Не выбрана папка zapret.", DiagnosticSeverity.Error));
+                return results;
+            }
+
+            if (!ZapretContext.IsAdmin())
+                results.Add(new DiagnosticResult("Права администратора", "Приложение запущено без прав администратора: службу не установить, драйвер WinDivert не загрузится. Перезапустите от имени администратора.", DiagnosticSeverity.Error));
+
+            if (!context.IsValid)
+            {
+                results.Add(new DiagnosticResult("Папка zapret", "В папке «" + context.RootPath + "» не найдены файлы zapret. Проверьте путь к сборке.", DiagnosticSeverity.Error));
+            }
+            else
+            {
+                string engine = null;
+                if (File.Exists(Path.Combine(context.BinPath, "winws2.exe"))) engine = "winws2.exe";
+                else if (File.Exists(Path.Combine(context.BinPath, "winws.exe"))) engine = "winws.exe";
+                if (engine == null)
+                    results.Add(new DiagnosticResult("Движок zapret", "В папке bin нет winws2.exe или winws.exe — сборка неполная. Переустановите zapret.", DiagnosticSeverity.Error));
+
+                if (!File.Exists(Path.Combine(context.BinPath, "WinDivert.dll")))
+                    results.Add(new DiagnosticResult("WinDivert", "В папке bin нет WinDivert.dll. Антивирус мог удалить файл — добавьте папку в исключения и восстановите файлы.", DiagnosticSeverity.Error));
+                if (!File.Exists(Path.Combine(context.BinPath, "WinDivert64.sys")))
+                    results.Add(new DiagnosticResult("WinDivert", "В папке bin нет WinDivert64.sys (драйвер). Восстановите файлы сборки.", DiagnosticSeverity.Error));
+
+                if (Directory.Exists(context.RootPath) &&
+                    Directory.GetFiles(context.RootPath, "*.bat", SearchOption.TopDirectoryOnly).Length == 0)
+                    results.Add(new DiagnosticResult("Стратегии", "В папке zapret нет .bat-файлов стратегий. Скачайте сборку заново.", DiagnosticSeverity.Error));
+
+                if (Regex.IsMatch(context.RootPath, @"[а-яА-ЯёЁ]"))
+                    results.Add(new DiagnosticResult("Путь установки", "Путь содержит кириллицу — winws может не запуститься. Перенесите папку в C:\\zapret.", DiagnosticSeverity.Warning));
+            }
+
+            ServiceState bfe = ZapretContext.GetServiceState("BFE");
+            if (bfe != ServiceState.Running)
+                results.Add(new DiagnosticResult("Base Filtering Engine", "Служба BFE не запущена. Без неё не работают WinDivert и весь обход.", DiagnosticSeverity.Error));
+
+            bool bypassRunning = context.IsBypassRunning();
+            ServiceInfo info = context.GetServiceInfo();
+            if (!info.Installed)
+            {
+                results.Add(new DiagnosticResult("Служба zapret", "Служба zapret не установлена — обход нечему запускать. Нажмите «Установить службу».", DiagnosticSeverity.Error));
+            }
+            else
+            {
+                if (info.State == ServiceState.StartPending)
+                    results.Add(new DiagnosticResult("Служба zapret", "Служба зависла в состоянии «Запускается». Остановите её и запустите снова.", DiagnosticSeverity.Error));
+                else if (info.State == ServiceState.Stopped)
+                    results.Add(new DiagnosticResult("Служба zapret", "Служба установлена, но остановлена.", DiagnosticSeverity.Warning));
+                else if (info.State == ServiceState.Running && !bypassRunning)
+                    results.Add(new DiagnosticResult("Процесс обхода", "Служба запущена, но winws2.exe не работает: стратегия завершилась сразу после старта. Проверьте команду стратегии и целостность bin.", DiagnosticSeverity.Error));
+
+                if (!String.IsNullOrEmpty(info.Strategy))
+                {
+                    string strategyPath = Path.Combine(context.RootPath ?? "", info.Strategy);
+                    if (!File.Exists(strategyPath))
+                        results.Add(new DiagnosticResult("Стратегия", "Файл стратегии «" + info.Strategy + "» не найден в папке zapret.", DiagnosticSeverity.Error));
+                }
+            }
+
+            ServiceState windivert = ZapretContext.GetServiceState("WinDivert");
+            if (windivert == ServiceState.StartPending || windivert == ServiceState.StopPending)
+                results.Add(new DiagnosticResult("WinDivert", "Служба WinDivert зависла (состояние " + windivert + "). Перезагрузите ПК и запустите снова.", DiagnosticSeverity.Error));
+            else if (windivert == ServiceState.Running && !bypassRunning)
+                results.Add(new DiagnosticResult("Конфликт WinDivert", "Драйвер WinDivert активен, хотя обход не запущен: его удерживает другой обход или старый процесс.", DiagnosticSeverity.Warning));
+
+            var conflicts = new List<string>();
+            try
+            {
+                foreach (ServiceController service in ServiceController.GetServices())
+                {
+                    string name;
+                    try
+                    {
+                        name = service.ServiceName;
+                    }
+                    catch
+                    {
+                        service.Dispose();
+                        continue;
+                    }
+
+                    if (String.Equals(name, "GoodbyeDPI", StringComparison.OrdinalIgnoreCase) ||
+                        String.Equals(name, "discordfix_zapret", StringComparison.OrdinalIgnoreCase) ||
+                        String.Equals(name, "winws1", StringComparison.OrdinalIgnoreCase))
+                    {
+                        conflicts.Add(name);
+                    }
+                    service.Dispose();
+                }
+            }
+            catch
+            {
+            }
+
+            if (conflicts.Count > 0)
+                results.Add(new DiagnosticResult("Другие обходы", "Установлены конкурирующие службы: " + String.Join(", ", conflicts.ToArray()) + ". Удалите их перед запуском.", DiagnosticSeverity.Error));
+
+            var processes = new List<string>();
+            foreach (string name in new[] { "goodbyedpi", "discordfix_zapret" })
+            {
+                if (ZapretContext.IsProcessRunning(name))
+                    processes.Add(name);
+            }
+            if (processes.Count > 0)
+                results.Add(new DiagnosticResult("Другие обходы", "Запущены процессы: " + String.Join(", ", processes.ToArray()) + ". Закройте их.", DiagnosticSeverity.Warning));
+
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings", false))
+                {
+                    object enabled = key == null ? null : key.GetValue("ProxyEnable");
+                    if (enabled != null && Convert.ToInt32(enabled) == 1)
+                    {
+                        object server = key.GetValue("ProxyServer");
+                        results.Add(new DiagnosticResult("Системный прокси", "Включён системный прокси (" + (server == null ? "сервер не указан" : Convert.ToString(server)) + "). Он может мешать запуску и проверке обхода.", DiagnosticSeverity.Warning));
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            if (results.Count == 0)
+                results.Add(new DiagnosticResult("Причины", "Явных причин не найдено. Запустите полную диагностику: возможно, дело в стратегии или в блокировках провайдера.", DiagnosticSeverity.Info));
+
             return results;
         }
 
