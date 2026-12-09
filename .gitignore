@@ -1,0 +1,13 @@
+# build output
+dist/
+bin/
+obj/
+
+# user / IDE files
+*.user
+*.suo
+.vs/
+*.log
+
+# dev automation scripts (contain local paths)
+tools/
