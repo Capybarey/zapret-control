@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace ZapretControlCenter
 {
@@ -44,24 +45,31 @@ namespace ZapretControlCenter
         }
 
         private readonly Canvas _canvas;
+        private readonly Window _window;
         private readonly Random _random = new Random();
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private readonly List<Particle> _particles = new List<Particle>();
         private readonly List<Lamp> _lamps = new List<Lamp>();
         private readonly List<GarlandPumpkin> _pumpkins = new List<GarlandPumpkin>();
         private static readonly Dictionary<string, BitmapImage> _images = new Dictionary<string, BitmapImage>();
+        private DispatcherTimer _frameTimer;
         private string _effect = "none";
         private double _time;
         private double _width;
         private double _height;
         private double _lastSeconds;
-        private double _accumulator;
         private bool _hooked;
 
         public EffectsOverlay(Canvas canvas)
         {
             _canvas = canvas;
+            _window = Window.GetWindow(canvas);
             _canvas.SizeChanged += delegate { OnSizeChanged(); };
+            if (_window != null)
+            {
+                _window.StateChanged += delegate { UpdateRenderingState(); };
+                _window.IsVisibleChanged += delegate { UpdateRenderingState(); };
+            }
         }
 
         public string CurrentEffect
@@ -86,33 +94,31 @@ namespace ZapretControlCenter
             switch (key)
             {
                 case "snow":
-                    BuildSnow(70);
+                    BuildSnow(24);
                     break;
                 case "newyear":
-                    BuildSnow(34);
+                    BuildSnow(18);
                     BuildGarland();
                     break;
                 case "halloween":
-                    BuildLeaves(18);
+                    BuildLeaves(12);
                     BuildPumpkinGarland();
                     break;
                 case "rain":
-                    BuildRain(44);
+                    BuildRain(28);
                     break;
             }
 
             if (key == "none")
                 return;
-            if (Program.SuppressAnimations)
+            if (Program.SuppressAnimations || !SystemParameters.ClientAreaAnimation)
             {
                 PlaceParticles();
                 return;
             }
 
             SeedAbove();
-            _lastSeconds = _clock.Elapsed.TotalSeconds;
-            CompositionTarget.Rendering += OnRendering;
-            _hooked = true;
+            UpdateRenderingState();
         }
 
         private void SeedAbove()
@@ -126,33 +132,58 @@ namespace ZapretControlCenter
 
         private void Unhook()
         {
-            if (!_hooked)
-                return;
-            CompositionTarget.Rendering -= OnRendering;
+            if (_frameTimer != null)
+                _frameTimer.Stop();
             _hooked = false;
         }
 
-        private void OnRendering(object sender, EventArgs e)
+        private void UpdateRenderingState()
         {
-            var window = Window.GetWindow(_canvas);
-            if (window != null && window.WindowState == WindowState.Minimized)
-                return;
+            bool visible = _window == null || (_window.IsVisible && _window.WindowState != WindowState.Minimized);
+            bool animate = visible && !Program.SuppressAnimations && SystemParameters.ClientAreaAnimation
+                && !String.Equals(_effect, "none", StringComparison.OrdinalIgnoreCase);
 
+            if (!animate)
+            {
+                Unhook();
+                return;
+            }
+
+            if (_hooked)
+            {
+                if (_frameTimer != null)
+                    _frameTimer.Interval = FrameInterval();
+                return;
+            }
+
+            if (_frameTimer == null)
+            {
+                _frameTimer = new DispatcherTimer(DispatcherPriority.Render);
+                _frameTimer.Tick += OnFrameTick;
+            }
+            _frameTimer.Interval = FrameInterval();
+            _lastSeconds = _clock.Elapsed.TotalSeconds;
+            _frameTimer.Start();
+            _hooked = true;
+        }
+
+        private TimeSpan FrameInterval()
+        {
+            return _effect == "rain" || _effect == "halloween"
+                ? TimeSpan.FromMilliseconds(1000.0 / 60.0)
+                : TimeSpan.FromMilliseconds(1000.0 / 30.0);
+        }
+
+        private void OnFrameTick(object sender, EventArgs e)
+        {
             double now = _clock.Elapsed.TotalSeconds;
             double delta = now - _lastSeconds;
             _lastSeconds = now;
             if (delta <= 0)
                 return;
-
-            _accumulator += delta;
-            if (_accumulator < 0.033)
-                return;
-
-            double step = _accumulator;
-            _accumulator = 0;
-            if (step > 0.1)
-                step = 0.1;
-            Update(step);
+            if (delta > 0.1)
+                delta = 0.1;
+            Update(delta);
         }
 
         private void OnSizeChanged()
@@ -256,48 +287,116 @@ namespace ZapretControlCenter
         private void BuildSnow(int count)
         {
             bool light = IsLightBackground();
-            Color flakeColor = light ? Color.FromRgb(0x7D, 0x9A, 0xBC) : Colors.White;
             for (int i = 0; i < count; i++)
             {
-                double size = 2.0 + _random.NextDouble() * 3.4;
-                var flake = new Ellipse
-                {
-                    Width = size,
-                    Height = size,
-                    Fill = new SolidColorBrush(flakeColor),
-                    Opacity = light ? 0.42 + _random.NextDouble() * 0.35 : 0.35 + _random.NextDouble() * 0.5
-                };
-                flake.IsHitTestVisible = false;
+                double size = 7.0 + _random.NextDouble() * 6.0;
+                Color flakeColor = light
+                    ? Color.FromRgb(0x76, 0x8A, 0xB7)
+                    : (i % 3 == 0 ? Color.FromRgb(0xC4, 0xB5, 0xFD) : Color.FromRgb(0xB8, 0xE9, 0xFF));
+                Canvas flake = CreateSnowflake(size, flakeColor);
+                flake.Opacity = light ? 0.24 + _random.NextDouble() * 0.16 : 0.18 + _random.NextDouble() * 0.22;
+                flake.RenderTransform = new RotateTransform(_random.NextDouble() * 360, size / 2, size / 2);
+                flake.RenderTransformOrigin = new Point(0.5, 0.5);
 
                 AddParticle(flake, new Particle
                 {
                     Element = flake,
                     BaseX = _random.NextDouble() * _width,
                     Y = _random.NextDouble() * _height,
-                    Speed = 26 + _random.NextDouble() * 48,
-                    Sway = 8 + _random.NextDouble() * 22,
+                    Speed = 18 + _random.NextDouble() * 30,
+                    Sway = 7 + _random.NextDouble() * 16,
                     Phase = _random.NextDouble() * Math.PI * 2,
                     Rotation = 0,
-                    RotationSpeed = 0,
+                    RotationSpeed = -10 + _random.NextDouble() * 20,
                     Drift = 0,
                     Margin = 10
                 });
             }
         }
 
+        private static Canvas CreateSnowflake(double size, Color color)
+        {
+            double center = size / 2;
+            double radius = size * 0.39;
+            double branchLength = size * 0.14;
+            var geometry = new StreamGeometry();
+            using (StreamGeometryContext context = geometry.Open())
+            {
+                for (int arm = 0; arm < 6; arm++)
+                {
+                    double angle = arm * Math.PI / 3 - Math.PI / 2;
+                    double dx = Math.Cos(angle);
+                    double dy = Math.Sin(angle);
+                    context.BeginFigure(new Point(center, center), false, false);
+                    context.LineTo(new Point(center + dx * radius, center + dy * radius), true, false);
+
+                    double branchX = center + dx * radius * 0.60;
+                    double branchY = center + dy * radius * 0.60;
+                    double backAngleA = angle + Math.PI - 0.72;
+                    double backAngleB = angle + Math.PI + 0.72;
+                    context.BeginFigure(new Point(branchX, branchY), false, false);
+                    context.LineTo(new Point(branchX + Math.Cos(backAngleA) * branchLength,
+                        branchY + Math.Sin(backAngleA) * branchLength), true, false);
+                    context.BeginFigure(new Point(branchX, branchY), false, false);
+                    context.LineTo(new Point(branchX + Math.Cos(backAngleB) * branchLength,
+                        branchY + Math.Sin(backAngleB) * branchLength), true, false);
+                }
+            }
+            geometry.Freeze();
+
+            var root = new Canvas { Width = size, Height = size, IsHitTestVisible = false };
+            var haloBrush = new RadialGradientBrush();
+            haloBrush.GradientStops.Add(new GradientStop(Color.FromArgb(42, color.R, color.G, color.B), 0));
+            haloBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1));
+            root.Children.Add(new Ellipse { Width = size, Height = size, Fill = haloBrush, IsHitTestVisible = false });
+
+            root.Children.Add(new Path
+            {
+                Data = geometry,
+                Stroke = new SolidColorBrush(Color.FromArgb(230, color.R, color.G, color.B)),
+                StrokeThickness = Math.Max(0.65, size * 0.075),
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                IsHitTestVisible = false
+            });
+            root.Children.Add(new Ellipse
+            {
+                Width = Math.Max(1.0, size * 0.12),
+                Height = Math.Max(1.0, size * 0.12),
+                Fill = new SolidColorBrush(Colors.White),
+                Opacity = 0.78,
+                IsHitTestVisible = false
+            });
+            Canvas.SetLeft(root.Children[root.Children.Count - 1], center - size * 0.06);
+            Canvas.SetTop(root.Children[root.Children.Count - 1], center - size * 0.06);
+            return root;
+        }
+
         private void BuildRain(int count)
         {
             for (int i = 0; i < count; i++)
             {
+                var dropBrush = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.5, 0),
+                    EndPoint = new Point(0.5, 1)
+                };
+                dropBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0xC8, 0xE8, 0xFF), 0));
+                dropBrush.GradientStops.Add(new GradientStop(Color.FromArgb(115, 0xC8, 0xE8, 0xFF), 0.32));
+                dropBrush.GradientStops.Add(new GradientStop(Color.FromArgb(68, 0x9C, 0xD6, 0xF5), 0.76));
+                dropBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0x9C, 0xD6, 0xF5), 1));
+
+                double angle = 10 + _random.NextDouble() * 5;
                 var drop = new Rectangle
                 {
-                    Width = 1.3 + _random.NextDouble() * 1.1,
-                    Height = 11 + _random.NextDouble() * 12,
+                    Width = 1.1 + _random.NextDouble() * 0.7,
+                    Height = 15 + _random.NextDouble() * 13,
                     RadiusX = 1,
                     RadiusY = 1,
-                    Fill = new SolidColorBrush(Color.FromRgb(0x9C, 0xD6, 0xF5)),
-                    Opacity = 0.22 + _random.NextDouble() * 0.32,
-                    RenderTransform = new RotateTransform(14, 0.5, 0.5),
+                    Fill = dropBrush,
+                    Opacity = 0.62 + _random.NextDouble() * 0.24,
+                    RenderTransform = new RotateTransform(angle, 0.5, 0.5),
                     RenderTransformOrigin = new Point(0.5, 0.5)
                 };
                 drop.IsHitTestVisible = false;
@@ -307,13 +406,13 @@ namespace ZapretControlCenter
                     Element = drop,
                     BaseX = _random.NextDouble() * _width,
                     Y = _random.NextDouble() * _height,
-                    Speed = 620 + _random.NextDouble() * 380,
-                    Sway = 0,
-                    Phase = 0,
+                    Speed = 280 + _random.NextDouble() * 150,
+                    Sway = 1 + _random.NextDouble() * 2.5,
+                    Phase = _random.NextDouble() * Math.PI * 2,
                     Rotation = 0,
                     RotationSpeed = 0,
-                    Drift = 0.12,
-                    Margin = 26
+                    Drift = 0.065,
+                    Margin = 32
                 });
             }
         }

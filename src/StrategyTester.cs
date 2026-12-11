@@ -41,14 +41,17 @@ namespace ZapretControlCenter
             }
         }
 
-        public static List<StrategyTestResult> Run(ZapretContext context, Action<int, int, string> progress)
+        public static List<StrategyTestResult> Run(ZapretContext context, Action<int, int, string> progress, CancellationToken token)
         {
             var results = new List<StrategyTestResult>();
             List<StrategyItem> strategies = context.GetStrategies();
             if (strategies.Count == 0)
                 return results;
 
-            StopEverything(context);
+            if (token.IsCancellationRequested)
+                return results;
+
+            Cleanup(context);
 
             var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = true };
             using (var client = new HttpClient(handler))
@@ -65,6 +68,9 @@ namespace ZapretControlCenter
                 int index = 0;
                 foreach (StrategyItem item in strategies)
                 {
+                    if (token.IsCancellationRequested)
+                        break;
+
                     index++;
                     if (progress != null)
                         progress(index, strategies.Count, item.Name);
@@ -92,6 +98,8 @@ namespace ZapretControlCenter
                         process = Process.Start(startInfo);
 
                         Thread.Sleep(2200);
+                        if (token.IsCancellationRequested)
+                            break;
                         if (process == null || process.HasExited)
                         {
                             result.Error = "процесс завершился";
@@ -155,7 +163,7 @@ namespace ZapretControlCenter
             }
         }
 
-        private static void StopEverything(ZapretContext context)
+        public static void Cleanup(ZapretContext context)
         {
             try
             {

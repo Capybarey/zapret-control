@@ -1,21 +1,21 @@
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- ============================ PALETTE ============================ -->
     <!--PALETTE_START-->
-    <Color x:Key="WindowBgColor">#0A0C12</Color>
-    <Color x:Key="CardBgColor">#11151E</Color>
-    <Color x:Key="CardBgAltColor">#0D1118</Color>
-    <Color x:Key="SurfaceColor">#171C27</Color>
-    <Color x:Key="SurfaceHoverColor">#1D2432</Color>
-    <Color x:Key="BorderColor">#222A39</Color>
-    <Color x:Key="BorderSoftColor">#1A202C</Color>
-    <Color x:Key="TextColor">#F1F4FA</Color>
-    <Color x:Key="MutedColor">#8D96AB</Color>
-    <Color x:Key="DimColor">#5E677B</Color>
-    <Color x:Key="AccentColor">#7C5CFF</Color>
-    <Color x:Key="AccentLightColor">#B9A7FF</Color>
-    <Color x:Key="Accent2Color">#4CC2FF</Color>
+    <Color x:Key="WindowBgColor">#090711</Color>
+    <Color x:Key="CardBgColor">#12101B</Color>
+    <Color x:Key="CardBgAltColor">#0E0C16</Color>
+    <Color x:Key="SurfaceColor">#191624</Color>
+    <Color x:Key="SurfaceHoverColor">#211D31</Color>
+    <Color x:Key="BorderColor">#2A253B</Color>
+    <Color x:Key="BorderSoftColor">#201C2E</Color>
+    <Color x:Key="TextColor">#F5F2FF</Color>
+    <Color x:Key="MutedColor">#A29BB8</Color>
+    <Color x:Key="DimColor">#6D6680</Color>
+    <Color x:Key="AccentColor">#8B5CF6</Color>
+    <Color x:Key="AccentLightColor">#C4B5FD</Color>
+    <Color x:Key="Accent2Color">#67E8F9</Color>
     <Color x:Key="SuccessColor">#3ED598</Color>
     <Color x:Key="WarningColor">#F6B756</Color>
     <Color x:Key="DangerColor">#FF6B81</Color>
@@ -74,7 +74,36 @@
         <GradientStop Color="#2A2348" Offset="0"/>
         <GradientStop Color="#1A2438" Offset="1"/>
     </LinearGradientBrush>
+
     <!--PALETTE_END-->
+
+    <LinearGradientBrush x:Key="CardSurfaceBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="{DynamicResource CardBgColor}" Offset="0"/>
+        <GradientStop Color="{DynamicResource CardBgAltColor}" Offset="1"/>
+    </LinearGradientBrush>
+
+    <DrawingBrush x:Key="MicroGridBrush" TileMode="Tile" Viewport="0,0,48,48" ViewportUnits="Absolute" Viewbox="0,0,48,48" ViewboxUnits="Absolute">
+        <DrawingBrush.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing>
+                    <GeometryDrawing.Pen>
+                        <Pen Brush="{DynamicResource BorderSoftBrush}" Thickness="0.55"/>
+                    </GeometryDrawing.Pen>
+                    <GeometryDrawing.Geometry>
+                        <GeometryGroup>
+                            <LineGeometry StartPoint="48,0" EndPoint="0,0"/>
+                            <LineGeometry StartPoint="0,0" EndPoint="0,48"/>
+                        </GeometryGroup>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="{DynamicResource AccentLightBrush}">
+                    <GeometryDrawing.Geometry>
+                        <EllipseGeometry Center="0,0" RadiusX="1" RadiusY="1"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
 
     <!-- ============================ FONTS ============================ -->
     <FontFamily x:Key="DisplayFont">Segoe UI Variable Display, Segoe UI</FontFamily>
@@ -145,12 +174,12 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ContentControl">
                     <Grid>
-                        <Border CornerRadius="16" Background="{DynamicResource ShadowBrush}" Opacity="0.22" Margin="0,7,0,0">
+                        <Border CornerRadius="16" Background="{DynamicResource ShadowBrush}" Opacity="0.15" Margin="0,5,0,0">
                             <Border.Effect>
-                                <BlurEffect Radius="16"/>
+                                <BlurEffect Radius="9" RenderingBias="Performance"/>
                             </Border.Effect>
                         </Border>
-                        <Border Background="{DynamicResource CardBgBrush}"
+                        <Border Background="{DynamicResource CardSurfaceBrush}"
                                 BorderBrush="{DynamicResource BorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="16"

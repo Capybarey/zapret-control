@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -46,7 +46,7 @@ namespace ZapretControlCenter
 
         public static readonly ThemePreset[] Presets =
         {
-            new ThemePreset { Key = "dark", Name = "Тёмная", Description = "Фирменная фиолетовая", Background = "#0A0C12", Card = "#11151E", Accent = "#7C5CFF", Text = "#F1F4FA" },
+            new ThemePreset { Key = "dark", Name = "Тёмная", Description = "Фиолетовый графит", Background = "#090711", Card = "#12101B", Accent = "#8B5CF6", Text = "#F5F2FF" },
             new ThemePreset { Key = "light", Name = "Светлая", Description = "Чистая и светлая", Background = "#F3F5FA", Card = "#FFFFFF", Accent = "#6C4DFF", Text = "#161B26" },
             new ThemePreset { Key = "midnight", Name = "Полночь", Description = "Глубокий синий", Background = "#070B18", Card = "#0E1526", Accent = "#4F8CFF", Text = "#E8EEFF" },
             new ThemePreset { Key = "ocean", Name = "Океан", Description = "Бирюзовый", Background = "#05141A", Card = "#0A2028", Accent = "#22C3D6", Text = "#E6FAFC" },
@@ -324,10 +324,10 @@ namespace ZapretControlCenter
 
         private static Palette CreatePalette(ThemePreset preset)
         {
-            Color bg = ParseColor(preset.Background, Color.FromRgb(0x0A, 0x0C, 0x12));
-            Color card = ParseColor(preset.Card, Color.FromRgb(0x11, 0x15, 0x1E));
-            Color accent = ParseColor(preset.Accent, Color.FromRgb(0x7C, 0x5C, 0xFF));
-            Color text = ParseColor(preset.Text, Color.FromRgb(0xF1, 0xF4, 0xFA));
+            Color bg = ParseColor(preset.Background, Color.FromRgb(0x09, 0x07, 0x11));
+            Color card = ParseColor(preset.Card, Color.FromRgb(0x12, 0x10, 0x1B));
+            Color accent = ParseColor(preset.Accent, Color.FromRgb(0x8B, 0x5C, 0xF6));
+            Color text = ParseColor(preset.Text, Color.FromRgb(0xF5, 0xF2, 0xFF));
             bool light = Luma(bg) > 0.55;
 
             var palette = new Palette();

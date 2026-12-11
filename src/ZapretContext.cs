@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
@@ -551,7 +551,11 @@ namespace ZapretControlCenter
         {
             try
             {
-                return System.Diagnostics.Process.GetProcessesByName(processName).Length > 0;
+                System.Diagnostics.Process[] processes = System.Diagnostics.Process.GetProcessesByName(processName);
+                bool running = processes.Length > 0;
+                foreach (System.Diagnostics.Process process in processes)
+                    process.Dispose();
+                return running;
             }
             catch
             {

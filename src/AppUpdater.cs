@@ -19,7 +19,9 @@ namespace ZapretControlCenter
         {
             public string Version { get; set; }
             public string DownloadUrl { get; set; }
+            public string AssetName { get; set; }
             public string PageUrl { get; set; }
+            public bool IsExe { get; set; }
             public string Error { get; set; }
         }
 
@@ -44,6 +46,7 @@ namespace ZapretControlCenter
                         Assembly.GetExecutingAssembly(), typeof(AssemblyInformationalVersionAttribute));
                     if (attr != null && !String.IsNullOrWhiteSpace(attr.InformationalVersion))
                         return attr.InformationalVersion.Trim();
+
                     Version version = Assembly.GetExecutingAssembly().GetName().Version;
                     return version.Major + "." + version.Minor + "." + version.Build;
                 }
@@ -74,20 +77,32 @@ namespace ZapretControlCenter
                     if (page.Success)
                         info.PageUrl = page.Groups[1].Value.Replace("\\/", "/");
 
+                    string zipUrl = null;
                     foreach (Match match in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
                     {
                         string url = match.Groups[1].Value.Replace("\\/", "/");
-                        if (url.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                        if (url.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                         {
                             info.DownloadUrl = url;
+                            info.AssetName = FileNameOf(url);
+                            info.IsExe = true;
                             break;
                         }
+                        if (zipUrl == null && url.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                            zipUrl = url;
+                    }
+
+                    if (String.IsNullOrEmpty(info.DownloadUrl) && zipUrl != null)
+                    {
+                        info.DownloadUrl = zipUrl;
+                        info.AssetName = FileNameOf(zipUrl);
+                        info.IsExe = false;
                     }
 
                     if (String.IsNullOrEmpty(info.Version))
                         info.Error = "Не удалось определить версию последнего релиза.";
                     else if (String.IsNullOrEmpty(info.DownloadUrl))
-                        info.Error = "В последнем релизе нет ZIP-архива.";
+                        info.Error = "В последнем релизе нет EXE или ZIP-файла.";
                 }
             }
             catch (Exception ex)
@@ -96,6 +111,12 @@ namespace ZapretControlCenter
             }
 
             return info;
+        }
+
+        private static string FileNameOf(string url)
+        {
+            int slash = url.LastIndexOf('/');
+            return slash >= 0 ? url.Substring(slash + 1) : url;
         }
 
         public static bool IsNewer(string remote, string current)
@@ -133,7 +154,10 @@ namespace ZapretControlCenter
             return result;
         }
 
-        public static async Task<string> PrepareAsync(string downloadUrl, Action<string> status)
+        /// <summary>
+        /// Скачивает обновление. Для EXE возвращает путь к файлу, для ZIP — к распакованной папке.
+        /// </summary>
+        public static async Task<string> PrepareAsync(string downloadUrl, bool isExe, Action<string> status)
         {
             string root = Path.Combine(Path.GetTempPath(), "ZapretControlUpdate");
             if (Directory.Exists(root))
@@ -148,24 +172,18 @@ namespace ZapretControlCenter
             }
             Directory.CreateDirectory(root);
 
-            string zipPath = Path.Combine(root, "update.zip");
             if (status != null)
                 status("Скачиваю обновление…");
 
-            using (var client = new HttpClient())
+            if (isExe)
             {
-                client.Timeout = TimeSpan.FromMinutes(5);
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("ZAPRET-Control/" + CurrentVersion);
-                using (var response = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead))
-                {
-                    response.EnsureSuccessStatusCode();
-                    using (Stream input = await response.Content.ReadAsStreamAsync())
-                    using (var output = File.Create(zipPath))
-                    {
-                        await input.CopyToAsync(output);
-                    }
-                }
+                string exePath = Path.Combine(root, "ZAPRETControl.new.exe");
+                await DownloadFileAsync(downloadUrl, exePath);
+                return exePath;
             }
+
+            string zipPath = Path.Combine(root, "update.zip");
+            await DownloadFileAsync(downloadUrl, zipPath);
 
             if (status != null)
                 status("Распаковываю обновление…");
@@ -176,15 +194,47 @@ namespace ZapretControlCenter
             return files;
         }
 
-        public static void ApplyPrepared(string filesDir, string exeName, Action<string> status)
+        private static async Task DownloadFileAsync(string url, string path)
         {
-            string source = FindAppFolder(filesDir, exeName);
-            string target = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
-            if (String.IsNullOrEmpty(target) || !File.Exists(Path.Combine(source, exeName)))
-                throw new InvalidOperationException("В скачанном архиве не найден " + exeName + ".");
+            using (var client = new HttpClient())
+            {
+                client.Timeout = TimeSpan.FromMinutes(5);
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("ZAPRET-Control/" + CurrentVersion);
+                using (var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
+                {
+                    response.EnsureSuccessStatusCode();
+                    using (Stream input = await response.Content.ReadAsStreamAsync())
+                    using (var output = File.Create(path))
+                    {
+                        await input.CopyToAsync(output);
+                    }
+                }
+            }
+        }
 
+        public static void Apply(string payloadPath, bool isExe, Action<string> status)
+        {
             if (status != null)
                 status("Перезапускаю приложение…");
+
+            string targetDir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
+            string exeName = Path.GetFileName(Process.GetCurrentProcess().MainModule.FileName);
+            if (String.IsNullOrEmpty(targetDir) || String.IsNullOrEmpty(exeName))
+                throw new InvalidOperationException("Не удалось определить папку приложения.");
+
+            string source;
+            if (isExe)
+            {
+                if (!File.Exists(payloadPath))
+                    throw new InvalidOperationException("Скачанный EXE не найден.");
+                source = payloadPath;
+            }
+            else
+            {
+                source = FindAppFolder(payloadPath, exeName);
+                if (!File.Exists(Path.Combine(source, exeName)))
+                    throw new InvalidOperationException("В архиве не найден " + exeName + ".");
+            }
 
             string scriptPath = Path.Combine(Path.GetTempPath(), "zapret-control-update.ps1");
             File.WriteAllText(scriptPath, UpdaterScript, new UTF8Encoding(false));
@@ -193,8 +243,9 @@ namespace ZapretControlCenter
                 "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + scriptPath + "\""
                 + " -WaitPid " + Process.GetCurrentProcess().Id
                 + " -Source \"" + source + "\""
-                + " -Target \"" + target + "\""
-                + " -ExeName \"" + exeName + "\"");
+                + " -Target \"" + targetDir + "\""
+                + " -ExeName \"" + exeName + "\""
+                + " -Mode " + (isExe ? "exe" : "zip"));
             startInfo.UseShellExecute = false;
             startInfo.CreateNoWindow = true;
             Process.Start(startInfo);
@@ -215,25 +266,45 @@ namespace ZapretControlCenter
         }
 
         private const string UpdaterScript =
-@"param([int]$WaitPid, [string]$Source, [string]$Target, [string]$ExeName)
+@"param([int]$WaitPid, [string]$Source, [string]$Target, [string]$ExeName, [string]$Mode)
 $log = Join-Path $env:TEMP 'zapret-control-update.log'
 function LogLine([string]$m) {
   try { Add-Content -LiteralPath $log -Value ('[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $m) -Encoding UTF8 } catch { }
 }
 try {
-  LogLine ('wait for pid ' + $WaitPid)
+  LogLine ('wait for pid ' + $WaitPid + ', mode ' + $Mode)
   try {
     $p = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
     if ($p) { $p.WaitForExit(30000) | Out-Null }
   } catch { }
-  Start-Sleep -Milliseconds 600
-  $exclude = @('*-user.txt','ipset-all.txt','ipset-all.txt.backup')
-  LogLine ('copy ' + $Source + ' -> ' + $Target)
-  robocopy $Source $Target /E /R:1 /W:1 /XF $exclude /NFL /NDL /NJH /NJS /NP | Out-Null
-  LogLine ('robocopy exit ' + $LASTEXITCODE)
-  Start-Process -FilePath (Join-Path $Target $ExeName) -WorkingDirectory $Target
-  Start-Sleep -Seconds 2
-  Remove-Item -LiteralPath (Split-Path $Source -Parent) -Recurse -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 700
+
+  if ($Mode -eq 'exe') {
+    $dest = Join-Path $Target $ExeName
+    $ok = $false
+    for ($i = 0; $i -lt 12; $i++) {
+      try {
+        Copy-Item -LiteralPath $Source -Destination $dest -Force -ErrorAction Stop
+        $ok = $true
+        break
+      } catch {
+        Start-Sleep -Milliseconds 700
+      }
+    }
+    if (-not $ok) { throw 'cannot replace exe' }
+    LogLine 'exe replaced'
+    Start-Process -FilePath $dest -WorkingDirectory $Target
+    Remove-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue
+  } else {
+    $exclude = @('*-user.txt','ipset-all.txt','ipset-all.txt.backup')
+    LogLine ('copy ' + $Source + ' -> ' + $Target)
+    robocopy $Source $Target /E /R:1 /W:1 /XF $exclude /NFL /NDL /NJH /NJS /NP | Out-Null
+    LogLine ('robocopy exit ' + $LASTEXITCODE)
+    Start-Process -FilePath (Join-Path $Target $ExeName) -WorkingDirectory $Target
+    Start-Sleep -Seconds 2
+    Remove-Item -LiteralPath (Split-Path $Source -Parent) -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
   Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 } catch {
   LogLine ('error: ' + $_.Exception.Message)

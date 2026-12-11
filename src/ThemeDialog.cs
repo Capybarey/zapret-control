@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
@@ -354,10 +354,10 @@ namespace ZapretControlCenter
             var effectDefs = new[]
             {
                 new { Key = "none", Name = "Без эффекта", Desc = "Чистое окно" },
-                new { Key = "snow", Name = "Снег", Desc = "Медленные снежинки" },
-                new { Key = "newyear", Name = "Новый год", Desc = "Снег и гирлянда" },
-                new { Key = "halloween", Name = "Хэллоуин", Desc = "Листья и тыквы" },
-                new { Key = "rain", Name = "Дождь", Desc = "Капли по стеклу" }
+                new { Key = "snow", Name = "Снег", Desc = "Снежинки с мягким свечением" },
+                new { Key = "newyear", Name = "Новый год", Desc = "Тёплая гирлянда и снег" },
+                new { Key = "halloween", Name = "Хэллоуин", Desc = "Неоновые листья и тыквы" },
+                new { Key = "rain", Name = "Дождь", Desc = "Лёгкие капли с бликом" }
             };
 
             var effectGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };

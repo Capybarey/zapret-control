@@ -1,9 +1,10 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
+using System.Text;
 using System.Threading;
 using Microsoft.Win32;
 
@@ -134,12 +135,95 @@ namespace ZapretControlCenter
             {
                 Start(ZapretContext.ServiceName);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                throw new InvalidOperationException(
-                    "Служба установлена, но не запустилась: " + ex.Message +
-                    "\nПроверьте стратегию и журнал Windows.", ex);
+                // После тестов драйвер WinDivert иногда освобождается не сразу.
+                Thread.Sleep(1500);
+                try
+                {
+                    Start(ZapretContext.ServiceName);
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException(BuildStartError(ex), ex);
+                }
             }
+        }
+
+        private static string BuildStartError(Exception ex)
+        {
+            var win32 = ex as Win32Exception;
+            if (win32 == null && ex.InnerException != null)
+                win32 = ex.InnerException as Win32Exception;
+
+            string reason = ex.Message;
+            if (win32 != null)
+            {
+                string hint;
+                switch (win32.NativeErrorCode)
+                {
+                    case 5:
+                        hint = "нет прав администратора";
+                        break;
+                    case 1053:
+                        hint = "служба не ответила вовремя";
+                        break;
+                    case 1066:
+                        hint = "служба завершилась с ошибкой — стратегия не подошла";
+                        break;
+                    case 1067:
+                        hint = "процесс службы неожиданно завершился";
+                        break;
+                    case 1072:
+                        hint = "служба помечена на удаление, нужна перезагрузка";
+                        break;
+                    default:
+                        hint = win32.Message;
+                        break;
+                }
+                reason = "код " + win32.NativeErrorCode + " — " + hint;
+            }
+
+            string events = ReadServiceEventLog();
+            var text = new StringBuilder();
+            text.Append("Служба установлена, но не запустилась (").Append(reason).Append(").");
+            if (!String.IsNullOrEmpty(events))
+                text.Append("\nЖурнал Windows:\n").Append(events);
+            else
+                text.Append("\nПроверьте стратегию и журнал Windows.");
+            return text.ToString();
+        }
+
+        private static string ReadServiceEventLog()
+        {
+            var result = new StringBuilder();
+            try
+            {
+                using (var log = new EventLog("System"))
+                {
+                    int count = log.Entries.Count;
+                    for (int i = count - 1; i >= 0 && i >= count - 60; i--)
+                    {
+                        EventLogEntry entry = log.Entries[i];
+                        if (entry.TimeGenerated < DateTime.Now.AddMinutes(-10))
+                            break;
+
+                        string message = (entry.Message ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+                        if (message.IndexOf("zapret", StringComparison.OrdinalIgnoreCase) < 0)
+                            continue;
+
+                        if (message.Length > 220)
+                            message = message.Substring(0, 220) + "…";
+                        result.AppendLine("• " + message);
+                        if (result.Length > 700)
+                            break;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return result.ToString().Trim();
         }
 
         private static void TrySetDescription(IntPtr service, string description)

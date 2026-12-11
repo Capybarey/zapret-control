@@ -52,6 +52,7 @@ namespace ZapretControlCenter
         private Button _btnTheme;
         private Button _btnUpdateNow;
         private Button _btnDiscord;
+        private Button _btnGitHub;
         private string _remoteVersion;
         private StackPanel _leftStack;
         private Grid _rightColumn;
@@ -143,10 +144,16 @@ namespace ZapretControlCenter
         private Button _btnAppUpdate;
         private Button _btnAppUpdateLater;
         private Button _btnAutoPickStrategy;
+        private Button _btnQuickCheck;
+        private TextBlock _quickCheckStatus;
+        private bool _quickCheckRunning;
         private DispatcherTimer _appUpdateTimer;
         private AppUpdater.AppUpdateInfo _appUpdateInfo;
         private bool _appUpdateRunning;
         private int _appUpdateCountdown;
+        private Button _btnCancelAutopick;
+        private CancellationTokenSource _autoPickCancel;
+        private bool _autoPickActive;
 
         public MainController(Window window, string overridePath)
         {
@@ -184,14 +191,39 @@ namespace ZapretControlCenter
             Log("ZAPRET Control запущен.", LogLevel.Info);
 
             _timer = new DispatcherTimer();
-            _timer.Interval = TimeSpan.FromSeconds(10);
+            _timer.Interval = TimeSpan.FromSeconds(15);
             _timer.Tick += delegate { LiveRefresh(); };
             _timer.Start();
 
             _window.StateChanged += delegate
             {
-                if (_window.WindowState != WindowState.Minimized)
+                if (_window.WindowState == WindowState.Minimized)
+                {
+                    if (_timer != null)
+                        _timer.Stop();
+                }
+                else
+                {
                     RefreshState();
+                    if (_timer != null)
+                        _timer.Start();
+                }
+            };
+
+            _window.Closing += delegate
+            {
+                if (!_autoPickActive)
+                    return;
+
+                try
+                {
+                    if (_autoPickCancel != null)
+                        _autoPickCancel.Cancel();
+                    StrategyTester.Cleanup(_ctx);
+                }
+                catch
+                {
+                }
             };
 
             _window.Dispatcher.BeginInvoke(new Action(async delegate { await CheckAppUpdateAsync(); }));
@@ -213,6 +245,7 @@ namespace ZapretControlCenter
             _btnTheme = Find<Button>("BtnTheme");
             _btnUpdateNow = Find<Button>("BtnUpdateNow");
             _btnDiscord = Find<Button>("BtnDiscord");
+            _btnGitHub = Find<Button>("BtnGitHub");
             _leftStack = Find<StackPanel>("LeftStack");
             _rightColumn = Find<Grid>("RightColumn");
             _effectsLayer = Find<Canvas>("EffectsLayer");
@@ -276,6 +309,8 @@ namespace ZapretControlCenter
             _updateCheckStatus = Find<TextBlock>("UpdateCheckStatus");
             _btnDiagnostics = Find<Button>("BtnDiagnostics");
             _btnTests = Find<Button>("BtnTests");
+            _btnQuickCheck = Find<Button>("BtnQuickCheck");
+            _quickCheckStatus = Find<TextBlock>("QuickCheckStatus");
             _btnOpenFolder = Find<Button>("BtnOpenFolder");
             _btnCopyLog = Find<Button>("BtnCopyLog");
             _statusServiceDot = Find<Ellipse>("StatusServiceDot");
@@ -302,6 +337,7 @@ namespace ZapretControlCenter
             _btnAppUpdate = Find<Button>("BtnAppUpdate");
             _btnAppUpdateLater = Find<Button>("BtnAppUpdateLater");
             _btnAutoPickStrategy = Find<Button>("BtnAutoPickStrategy");
+            _btnCancelAutopick = Find<Button>("BtnCancelAutopick");
         }
 
         private T Find<T>(string name) where T : class
@@ -318,6 +354,7 @@ namespace ZapretControlCenter
             _btnTheme.Click += delegate { ShowThemeDialog(); };
             _btnUpdateNow.Click += delegate { StartAutoUpdate(); };
             _btnDiscord.Click += delegate { OpenUrl("https://discord.gg/Zpj6SAgg8F"); };
+            _btnGitHub.Click += delegate { OpenUrl("https://github.com/Capybarey/zapret-control"); };
             _btnApplyPending.Click += delegate { InstallService(true); };
             _btnOpenRelease.Click += delegate { UpdatesService.OpenReleasePage(); };
             _btnStartStop.Click += delegate { StartOrStop(); };
@@ -332,7 +369,9 @@ namespace ZapretControlCenter
             _btnCheckUpdates.Click += async delegate { await CheckUpdatesAsync(false); await CheckAppUpdateAsync(); };
             _btnDiagnostics.Click += delegate { ShowDiagnostics(); };
             _btnTests.Click += delegate { RunTests(); };
+            _btnQuickCheck.Click += async delegate { await RunQuickConnectivityCheckAsync(); };
             _btnAutoPickStrategy.Click += delegate { AutoPickStrategy(); };
+            _btnCancelAutopick.Click += delegate { CancelAutoPick(); };
             _btnAppUpdate.Click += delegate { BeginAppUpdate(); };
             _btnAppUpdateLater.Click += delegate { PostponeAppUpdate(); };
             _btnOpenFolder.Click += delegate { OpenFolder(_ctx == null ? null : _ctx.RootPath); };
@@ -472,9 +511,6 @@ namespace ZapretControlCenter
 
         private void ShowThemeDialog()
         {
-            if (_busy)
-                return;
-
             ThemeSelection selection = ThemeDialog.Show(_window, _config);
             if (selection == null)
                 return;
@@ -627,7 +663,7 @@ namespace ZapretControlCenter
 
             _versionText.Text = _ctx.Version;
             _footerZapret.Text = "zapret " + _ctx.Version;
-            _footerVersion.Text = "ZAPRET Control 1.0.2";
+            _footerVersion.Text = "ZAPRET Control 1.0.2.17";
 
             _suppress = true;
             _chkAutoUpdate.IsChecked = _ctx.ReadAutoUpdate();
@@ -1384,6 +1420,7 @@ namespace ZapretControlCenter
             _btnFakes.IsEnabled = enabled;
             _btnDiagnostics.IsEnabled = enabled;
             _btnTests.IsEnabled = enabled;
+            _btnQuickCheck.IsEnabled = enabled && !_quickCheckRunning;
             _btnUpdateIpset.IsEnabled = enabled;
             _btnUpdateHosts.IsEnabled = enabled;
             _btnCheckUpdates.IsEnabled = enabled;
@@ -1707,6 +1744,12 @@ namespace ZapretControlCenter
 
             List<StrategyTestResult> results = null;
             StrategyTestResult best = null;
+            _autoPickCancel = new CancellationTokenSource();
+            CancellationToken token = _autoPickCancel.Token;
+            _autoPickActive = true;
+            _btnCancelAutopick.Visibility = Visibility.Visible;
+            _btnCancelAutopick.IsEnabled = true;
+            _btnAutoPickStrategy.Visibility = Visibility.Collapsed;
 
             RunBusy(
                 "Проверяю стратегии…",
@@ -1718,7 +1761,10 @@ namespace ZapretControlCenter
                         {
                             _busyText.Text = "Проверяю стратегии " + index + "/" + total + ": " + name;
                         }));
-                    });
+                    }, token);
+
+                    if (token.IsCancellationRequested)
+                        return;
 
                     best = PickBestStrategy(results);
                     if (best == null)
@@ -1729,25 +1775,126 @@ namespace ZapretControlCenter
                 },
                 delegate
                 {
-                    if (results != null)
+                    _btnCancelAutopick.Visibility = Visibility.Collapsed;
+                    _btnAutoPickStrategy.Visibility = Visibility.Visible;
+                    _autoPickActive = false;
+
+                    if (token.IsCancellationRequested)
                     {
-                        foreach (StrategyTestResult item in results)
-                        {
-                            Log("  " + item.Name + " — " + item.Passed + "/" + item.Total
-                                + (String.IsNullOrEmpty(item.Error) ? "" : " (" + item.Error + ")"),
-                                item.Passed == item.Total ? LogLevel.Success : item.Passed > 0 ? LogLevel.Warning : LogLevel.Info);
-                        }
+                        StrategyTester.Cleanup(_ctx);
+                        Log("Автоподбор отменён. Служба и обход остановлены.", LogLevel.Warning);
+                        return;
                     }
+
+                    LogAutoPickResult(results, best);
 
                     if (best != null)
                     {
                         SelectStrategyInCombo(best.Name);
-                        Log("Автоподбор: выбрана стратегия «" + best.Name + "» (" + best.Passed + "/" + best.Total + ").", LogLevel.Success);
                         _pending = false;
                         _pendingBar.Visibility = Visibility.Collapsed;
                         VerifyBypassStarted();
                     }
+                },
+                delegate(Exception error)
+                {
+                    _btnCancelAutopick.Visibility = Visibility.Collapsed;
+                    _btnAutoPickStrategy.Visibility = Visibility.Visible;
+                    _autoPickActive = false;
+
+                    if (token.IsCancellationRequested)
+                    {
+                        StrategyTester.Cleanup(_ctx);
+                        Log("Автоподбор отменён. Служба и обход остановлены.", LogLevel.Warning);
+                        return;
+                    }
+
+                    if (best == null)
+                    {
+                        LogAutoPickResult(results, null);
+                        LogStartCauses("Почему не удалось подобрать стратегию");
+                    }
+                    else
+                    {
+                        Log("Автоподбор: стратегия «" + best.Name + "» не установилась.", LogLevel.Error);
+                        LogStartCauses("Почему стратегия не установилась");
+                    }
                 });
+        }
+
+        private void CancelAutoPick()
+        {
+            if (_autoPickCancel == null || _autoPickCancel.IsCancellationRequested)
+                return;
+
+            _autoPickCancel.Cancel();
+            _btnCancelAutopick.IsEnabled = false;
+            _busyText.Text = "Отменяю автоподбор…";
+            Log("Отмена автоподбора…", LogLevel.Warning);
+
+            ZapretContext context = _ctx;
+            if (context != null)
+            {
+                Task.Run(delegate { StrategyTester.Cleanup(context); });
+            }
+        }
+
+        private void LogAutoPickResult(List<StrategyTestResult> results, StrategyTestResult best)
+        {
+            if (results == null || results.Count == 0)
+            {
+                Log("Автоподбор: стратегии не найдены в папке zapret.", LogLevel.Error);
+                return;
+            }
+
+            int working = 0;
+            int broken = 0;
+            int exited = 0;
+            int unreachable = 0;
+            var failedNames = new List<string>();
+
+            foreach (StrategyTestResult item in results)
+            {
+                if (item.Passed > 0)
+                {
+                    working++;
+                    continue;
+                }
+
+                if (String.Equals(item.Error, "процесс завершился", StringComparison.OrdinalIgnoreCase))
+                    exited++;
+                else if (!String.IsNullOrEmpty(item.Error))
+                    broken++;
+                else
+                    unreachable++;
+
+                if (failedNames.Count < 5)
+                    failedNames.Add(item.Name);
+            }
+
+            if (best != null)
+            {
+                Log("Автоподбор: проверено " + results.Count + ", рабочих " + working + ". Выбрана «" + best.Name + "» (" + best.Passed + "/" + best.Total + ").", LogLevel.Success);
+                return;
+            }
+
+            Log("Автоподбор: проверено " + results.Count + ", рабочих нет.", LogLevel.Warning);
+
+            if (broken > 0)
+                Log("• не удалось собрать команду: " + broken, LogLevel.Warning);
+            if (exited > 0)
+                Log("• завершились сразу после старта: " + exited, LogLevel.Warning);
+            if (unreachable > 0)
+                Log("• запустились, но Discord/YouTube/Google недоступны: " + unreachable, LogLevel.Warning);
+
+            if (failedNames.Count > 0)
+            {
+                Log("Не сработали: " + String.Join(", ", failedNames.ToArray())
+                    + (results.Count > failedNames.Count ? " и ещё " + (results.Count - failedNames.Count) : "") + ".",
+                    LogLevel.Info);
+            }
+
+            Log("Причина: интернет без обхода не работает, провайдер сменил блокировки или нужна нестандартная стратегия.", LogLevel.Info);
         }
 
         private static StrategyTestResult PickBestStrategy(List<StrategyTestResult> results)
@@ -1851,8 +1998,13 @@ namespace ZapretControlCenter
             try
             {
                 Action<string> status = delegate(string text) { _appUpdateText.Text = text; };
-                string files = await AppUpdater.PrepareAsync(_appUpdateInfo.DownloadUrl, status);
-                AppUpdater.ApplyPrepared(files, "ZAPRETControl.exe", status);
+                string payload = await AppUpdater.PrepareAsync(_appUpdateInfo.DownloadUrl, _appUpdateInfo.IsExe, status);
+                if (!_appUpdateInfo.IsExe)
+                {
+                    status("Останавливаю обход перед копированием файлов…");
+                    StrategyTester.Cleanup(_ctx);
+                }
+                AppUpdater.Apply(payload, _appUpdateInfo.IsExe, status);
                 Log("Обновление " + _appUpdateInfo.Version + " готово. Приложение перезапустится.", LogLevel.Success);
                 await Task.Delay(500);
                 Application.Current.Shutdown();
@@ -1912,6 +2064,55 @@ namespace ZapretControlCenter
                     Log("• " + cause.Title + ": " + cause.Detail, level);
                 }
             });
+        }
+
+        private async Task RunQuickConnectivityCheckAsync()
+        {
+            if (_quickCheckRunning || _busy)
+                return;
+
+            _quickCheckRunning = true;
+            _btnQuickCheck.IsEnabled = false;
+            _quickCheckStatus.Text = "Проверяю Discord, YouTube, Google и общий UDP-маршрут…";
+            Log("Быстрая проверка соединения запущена.", LogLevel.Info);
+
+            try
+            {
+                List<ConnectivityCheckResult> results = await ConnectivityChecker.RunAsync();
+                int httpPassed = 0;
+
+                foreach (ConnectivityCheckResult result in results)
+                {
+                    if (result.Success)
+                    {
+                        if (!result.IsInformational)
+                            httpPassed++;
+                    }
+
+                    string line = result.Name + " — "
+                        + (result.Success ? "доступен" : "недоступен")
+                        + " (" + result.Milliseconds + " мс): " + result.Detail;
+
+                    Log(line, result.Success
+                        ? (result.IsInformational ? LogLevel.Info : LogLevel.Success)
+                        : (result.IsInformational ? LogLevel.Warning : LogLevel.Error));
+                }
+
+                _quickCheckStatus.Text = "Сайты: " + httpPassed + "/3 доступны. UDP — отдельный общий тест; он не проверяет напрямую голосовой сервер Discord.";
+                Log("Быстрая проверка завершена: доступно " + httpPassed + "/3 веб-ресурсов; UDP-тест "
+                    + (results.Count > 3 && results[3].Success ? "пройден." : "не пройден."),
+                    httpPassed == 3 ? LogLevel.Success : LogLevel.Warning);
+            }
+            catch (Exception ex)
+            {
+                _quickCheckStatus.Text = "Не удалось выполнить проверку: " + ex.Message;
+                Log("Быстрая проверка не выполнена: " + ex.Message, LogLevel.Error);
+            }
+            finally
+            {
+                _quickCheckRunning = false;
+                _btnQuickCheck.IsEnabled = !_busy;
+            }
         }
 
         private async void ShowDiagnostics()
