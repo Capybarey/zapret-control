@@ -77,11 +77,6 @@
 
     <!--PALETTE_END-->
 
-    <LinearGradientBrush x:Key="CardSurfaceBrush" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="{DynamicResource CardBgColor}" Offset="0"/>
-        <GradientStop Color="{DynamicResource CardBgAltColor}" Offset="1"/>
-    </LinearGradientBrush>
-
     <DrawingBrush x:Key="MicroGridBrush" TileMode="Tile" Viewport="0,0,48,48" ViewportUnits="Absolute" Viewbox="0,0,48,48" ViewboxUnits="Absolute">
         <DrawingBrush.Drawing>
             <DrawingGroup>

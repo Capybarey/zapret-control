@@ -211,6 +211,7 @@ namespace ZapretControlCenter
             target["AccentTextBrush"] = Solid(palette.AccentText);
             target["AccentGradient"] = Gradient(palette.GradientStart, palette.GradientMid, palette.GradientEnd);
             target["AccentGradientSoft"] = Gradient(palette.GradientSoftStart, palette.GradientSoftEnd);
+            target["CardSurfaceBrush"] = Gradient(palette.CardBg, palette.CardBgAlt);
         }
 
         public static bool IsLight(ThemePreset preset)
@@ -461,6 +462,10 @@ namespace ZapretControlCenter
             sb.AppendLine("    <LinearGradientBrush x:Key=\"AccentGradientSoft\" StartPoint=\"0,0\" EndPoint=\"1,1\">");
             sb.AppendLine("        <GradientStop Color=\"" + ToHex(p.GradientSoftStart) + "\" Offset=\"0\"/>");
             sb.AppendLine("        <GradientStop Color=\"" + ToHex(p.GradientSoftEnd) + "\" Offset=\"1\"/>");
+            sb.AppendLine("    </LinearGradientBrush>");
+            sb.AppendLine("    <LinearGradientBrush x:Key=\"CardSurfaceBrush\" StartPoint=\"0,0\" EndPoint=\"1,1\">");
+            sb.AppendLine("        <GradientStop Color=\"" + ToHex(p.CardBg) + "\" Offset=\"0\"/>");
+            sb.AppendLine("        <GradientStop Color=\"" + ToHex(p.CardBgAlt) + "\" Offset=\"1\"/>");
             sb.AppendLine("    </LinearGradientBrush>");
             return sb.ToString();
         }

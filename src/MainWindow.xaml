@@ -654,7 +654,7 @@
             <!-- ================= FOOTER ================= -->
             <Grid Grid.Row="3" Margin="0,14,0,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="FooterVersion" Text="ZAPRET Control 1.0.2.17" Style="{StaticResource SmallText}"/>
+                    <TextBlock x:Name="FooterVersion" Text="ZAPRET Control 1.0.2.18" Style="{StaticResource SmallText}"/>
                     <TextBlock Text="  ·  " Style="{StaticResource SmallText}"/>
                     <TextBlock x:Name="FooterZapret" Text="zapret 2.0.0" Style="{StaticResource SmallText}"/>
                     <TextBlock Text="  ·  " Style="{StaticResource SmallText}"/>

@@ -663,7 +663,7 @@ namespace ZapretControlCenter
 
             _versionText.Text = _ctx.Version;
             _footerZapret.Text = "zapret " + _ctx.Version;
-            _footerVersion.Text = "ZAPRET Control 1.0.2.17";
+            _footerVersion.Text = "ZAPRET Control 1.0.2.18";
 
             _suppress = true;
             _chkAutoUpdate.IsChecked = _ctx.ReadAutoUpdate();
