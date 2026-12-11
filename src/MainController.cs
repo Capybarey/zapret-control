@@ -138,6 +138,15 @@ namespace ZapretControlCenter
         private TextBlock _footerZapret;
         private Button _btnFooterFolder;
         private TextBlock _busyText;
+        private Border _appUpdateBar;
+        private TextBlock _appUpdateText;
+        private Button _btnAppUpdate;
+        private Button _btnAppUpdateLater;
+        private Button _btnAutoPickStrategy;
+        private DispatcherTimer _appUpdateTimer;
+        private AppUpdater.AppUpdateInfo _appUpdateInfo;
+        private bool _appUpdateRunning;
+        private int _appUpdateCountdown;
 
         public MainController(Window window, string overridePath)
         {
@@ -175,9 +184,17 @@ namespace ZapretControlCenter
             Log("ZAPRET Control запущен.", LogLevel.Info);
 
             _timer = new DispatcherTimer();
-            _timer.Interval = TimeSpan.FromSeconds(4);
+            _timer.Interval = TimeSpan.FromSeconds(10);
             _timer.Tick += delegate { LiveRefresh(); };
             _timer.Start();
+
+            _window.StateChanged += delegate
+            {
+                if (_window.WindowState != WindowState.Minimized)
+                    RefreshState();
+            };
+
+            _window.Dispatcher.BeginInvoke(new Action(async delegate { await CheckAppUpdateAsync(); }));
 
             if (_ctx.ReadAutoUpdate())
             {
@@ -280,6 +297,11 @@ namespace ZapretControlCenter
             _footerZapret = Find<TextBlock>("FooterZapret");
             _btnFooterFolder = Find<Button>("BtnFooterFolder");
             _busyText = Find<TextBlock>("BusyText");
+            _appUpdateBar = Find<Border>("AppUpdateBar");
+            _appUpdateText = Find<TextBlock>("AppUpdateText");
+            _btnAppUpdate = Find<Button>("BtnAppUpdate");
+            _btnAppUpdateLater = Find<Button>("BtnAppUpdateLater");
+            _btnAutoPickStrategy = Find<Button>("BtnAutoPickStrategy");
         }
 
         private T Find<T>(string name) where T : class
@@ -307,9 +329,12 @@ namespace ZapretControlCenter
             _btnFakes.Click += delegate { ShowFakesDialog(); };
             _btnUpdateIpset.Click += delegate { UpdateIpset(); };
             _btnUpdateHosts.Click += delegate { CheckHosts(); };
-            _btnCheckUpdates.Click += async delegate { await CheckUpdatesAsync(false); };
+            _btnCheckUpdates.Click += async delegate { await CheckUpdatesAsync(false); await CheckAppUpdateAsync(); };
             _btnDiagnostics.Click += delegate { ShowDiagnostics(); };
             _btnTests.Click += delegate { RunTests(); };
+            _btnAutoPickStrategy.Click += delegate { AutoPickStrategy(); };
+            _btnAppUpdate.Click += delegate { BeginAppUpdate(); };
+            _btnAppUpdateLater.Click += delegate { PostponeAppUpdate(); };
             _btnOpenFolder.Click += delegate { OpenFolder(_ctx == null ? null : _ctx.RootPath); };
             _btnFooterFolder.Click += delegate { OpenFolder(_ctx == null ? null : _ctx.RootPath); };
             _btnCopyLog.Click += delegate { CopyLog(); };
@@ -539,7 +564,7 @@ namespace ZapretControlCenter
 
         private void PlayEntranceAnimation()
         {
-            if (Program.SuppressAnimations)
+            if (Program.SuppressAnimations || !SystemParameters.ClientAreaAnimation)
                 return;
             AnimateIn(_leftStack, 0.06);
             AnimateIn(_rightColumn, 0.14);
@@ -602,7 +627,7 @@ namespace ZapretControlCenter
 
             _versionText.Text = _ctx.Version;
             _footerZapret.Text = "zapret " + _ctx.Version;
-            _footerVersion.Text = "ZAPRET Control 1.0.1";
+            _footerVersion.Text = "ZAPRET Control 1.0.2";
 
             _suppress = true;
             _chkAutoUpdate.IsChecked = _ctx.ReadAutoUpdate();
@@ -618,7 +643,7 @@ namespace ZapretControlCenter
 
         private void LiveRefresh()
         {
-            if (!_initialized || _busy || _ctx == null || !_window.IsVisible)
+            if (!_initialized || _busy || _ctx == null || !_window.IsVisible || _window.WindowState == WindowState.Minimized)
                 return;
 
             try
@@ -1364,6 +1389,7 @@ namespace ZapretControlCenter
             _btnCheckUpdates.IsEnabled = enabled;
             _btnSaveGf.IsEnabled = enabled;
             _btnRefreshStatus.IsEnabled = enabled;
+            _btnAutoPickStrategy.IsEnabled = enabled;
             if (_busy)
             {
                 _btnStartStop.IsEnabled = false;
@@ -1663,6 +1689,181 @@ namespace ZapretControlCenter
                         + (result == null ? "" : "\nРезервная копия: " + result.BackupPath),
                         DialogKind.Success);
                 });
+        }
+
+        private void AutoPickStrategy()
+        {
+            if (_busy || _ctx == null || !EnsureAdmin())
+                return;
+
+            if (!DarkDialog.Show(
+                    _window,
+                    "Автоподбор стратегии",
+                    "Приложение по очереди запустит все стратегии, проверит доступ к Discord, YouTube и Google и установит лучшую.\n\nОбход будет временно остановлен на 1–3 минуты. Продолжить?",
+                    DialogKind.Question,
+                    "Проверить",
+                    "Отмена"))
+                return;
+
+            List<StrategyTestResult> results = null;
+            StrategyTestResult best = null;
+
+            RunBusy(
+                "Проверяю стратегии…",
+                delegate
+                {
+                    results = StrategyTester.Run(_ctx, delegate(int index, int total, string name)
+                    {
+                        _window.Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            _busyText.Text = "Проверяю стратегии " + index + "/" + total + ": " + name;
+                        }));
+                    });
+
+                    best = PickBestStrategy(results);
+                    if (best == null)
+                        throw new InvalidOperationException("Ни одна стратегия не прошла проверку. Проверьте интернет и попробуйте снова.");
+
+                    StrategyCommand command = StrategyBuilder.Build(_ctx, best.Name);
+                    NativeService.Install(_ctx, command);
+                },
+                delegate
+                {
+                    if (results != null)
+                    {
+                        foreach (StrategyTestResult item in results)
+                        {
+                            Log("  " + item.Name + " — " + item.Passed + "/" + item.Total
+                                + (String.IsNullOrEmpty(item.Error) ? "" : " (" + item.Error + ")"),
+                                item.Passed == item.Total ? LogLevel.Success : item.Passed > 0 ? LogLevel.Warning : LogLevel.Info);
+                        }
+                    }
+
+                    if (best != null)
+                    {
+                        SelectStrategyInCombo(best.Name);
+                        Log("Автоподбор: выбрана стратегия «" + best.Name + "» (" + best.Passed + "/" + best.Total + ").", LogLevel.Success);
+                        _pending = false;
+                        _pendingBar.Visibility = Visibility.Collapsed;
+                        VerifyBypassStarted();
+                    }
+                });
+        }
+
+        private static StrategyTestResult PickBestStrategy(List<StrategyTestResult> results)
+        {
+            StrategyTestResult best = null;
+            foreach (StrategyTestResult item in results)
+            {
+                if (item.Passed <= 0)
+                    continue;
+                if (best == null || item.Passed > best.Passed)
+                    best = item;
+            }
+            return best;
+        }
+
+        private void SelectStrategyInCombo(string name)
+        {
+            for (int i = 0; i < _strategyCombo.Items.Count; i++)
+            {
+                var item = _strategyCombo.Items[i] as StrategyItem;
+                if (item != null && String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    _strategyCombo.SelectedItem = item;
+                    return;
+                }
+            }
+        }
+
+        private async Task CheckAppUpdateAsync()
+        {
+            if (_appUpdateRunning || (_appUpdateInfo != null && _appUpdateBar.Visibility == Visibility.Visible))
+                return;
+
+            AppUpdater.AppUpdateInfo info = await AppUpdater.CheckAsync();
+            if (info == null || !String.IsNullOrEmpty(info.Error) || String.IsNullOrEmpty(info.Version))
+                return;
+
+            if (!AppUpdater.IsNewer(info.Version, AppUpdater.CurrentVersion))
+                return;
+
+            _appUpdateInfo = info;
+            Log("Доступно обновление приложения: " + info.Version + " (установлена " + AppUpdater.CurrentVersion + ").", LogLevel.Success);
+            ShowAppUpdateBar("Доступна версия " + info.Version + ". Обновление начнётся через 10 секунд.", true);
+        }
+
+        private void ShowAppUpdateBar(string text, bool auto)
+        {
+            _appUpdateBar.Visibility = Visibility.Visible;
+            _appUpdateText.Text = text;
+            _btnAppUpdateLater.Visibility = auto ? Visibility.Visible : Visibility.Collapsed;
+            _btnAppUpdate.IsEnabled = true;
+
+            if (_appUpdateTimer == null)
+            {
+                _appUpdateTimer = new DispatcherTimer();
+                _appUpdateTimer.Interval = TimeSpan.FromSeconds(1);
+                _appUpdateTimer.Tick += delegate
+                {
+                    if (_appUpdateCountdown <= 1)
+                    {
+                        _appUpdateTimer.Stop();
+                        BeginAppUpdate();
+                        return;
+                    }
+                    _appUpdateCountdown--;
+                    _appUpdateText.Text = "Доступна версия " + _appUpdateInfo.Version + ". Обновление начнётся через " + _appUpdateCountdown + " с.";
+                };
+            }
+
+            if (auto)
+            {
+                _appUpdateCountdown = 10;
+                _appUpdateTimer.Start();
+            }
+            else
+            {
+                _appUpdateTimer.Stop();
+            }
+        }
+
+        private void PostponeAppUpdate()
+        {
+            if (_appUpdateTimer != null)
+                _appUpdateTimer.Stop();
+
+            if (_appUpdateInfo != null)
+                ShowAppUpdateBar("Доступна версия " + _appUpdateInfo.Version + ". Можно обновить, когда удобно.", false);
+        }
+
+        private async void BeginAppUpdate()
+        {
+            if (_appUpdateRunning || _appUpdateInfo == null)
+                return;
+
+            _appUpdateRunning = true;
+            if (_appUpdateTimer != null)
+                _appUpdateTimer.Stop();
+            _btnAppUpdate.IsEnabled = false;
+            _btnAppUpdateLater.Visibility = Visibility.Collapsed;
+
+            try
+            {
+                Action<string> status = delegate(string text) { _appUpdateText.Text = text; };
+                string files = await AppUpdater.PrepareAsync(_appUpdateInfo.DownloadUrl, status);
+                AppUpdater.ApplyPrepared(files, "ZAPRETControl.exe", status);
+                Log("Обновление " + _appUpdateInfo.Version + " готово. Приложение перезапустится.", LogLevel.Success);
+                await Task.Delay(500);
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                _appUpdateRunning = false;
+                _appUpdateText.Text = "Не удалось обновить приложение: " + ex.Message;
+                _btnAppUpdate.IsEnabled = true;
+                Log("Не удалось обновить приложение: " + ex.Message, LogLevel.Error);
+            }
         }
 
         private void VerifyBypassStarted()
