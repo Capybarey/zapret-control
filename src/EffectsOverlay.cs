@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Windows;
@@ -55,6 +55,7 @@ namespace ZapretControlCenter
         private double _width;
         private double _height;
         private double _lastSeconds;
+        private double _accumulator;
         private bool _hooked;
 
         public EffectsOverlay(Canvas canvas)
@@ -88,15 +89,15 @@ namespace ZapretControlCenter
                     BuildSnow(70);
                     break;
                 case "newyear":
-                    BuildSnow(55);
+                    BuildSnow(34);
                     BuildGarland();
                     break;
                 case "halloween":
-                    BuildLeaves(28);
+                    BuildLeaves(18);
                     BuildPumpkinGarland();
                     break;
                 case "rain":
-                    BuildRain(72);
+                    BuildRain(44);
                     break;
             }
 
@@ -133,14 +134,25 @@ namespace ZapretControlCenter
 
         private void OnRendering(object sender, EventArgs e)
         {
+            var window = Window.GetWindow(_canvas);
+            if (window != null && window.WindowState == WindowState.Minimized)
+                return;
+
             double now = _clock.Elapsed.TotalSeconds;
             double delta = now - _lastSeconds;
             _lastSeconds = now;
             if (delta <= 0)
                 return;
-            if (delta > 0.1)
-                delta = 0.1;
-            Update(delta);
+
+            _accumulator += delta;
+            if (_accumulator < 0.033)
+                return;
+
+            double step = _accumulator;
+            _accumulator = 0;
+            if (step > 0.1)
+                step = 0.1;
+            Update(step);
         }
 
         private void OnSizeChanged()
